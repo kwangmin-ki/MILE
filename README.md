@@ -1,13 +1,13 @@
-# Efficient TRACE
+# MILE
 
 **목표:** 수학/코드 도메인에서 추론(CoT)에 숨은 보상 해킹 탐지 → 성능/비용 효율 높임
 
 - **보상 해킹:** 실제 문제 해결 대신 입력 힌트(IC)과 채점 규칙의 허점(RM)을 이용한 보상 획득
 - **TRACE:** 추론을 여러 길이로 자른 뒤 답 재생성 및 채점
-- **Efficient TRACE:** 각 추론 뒤에 기존 답을 입력하는 teacher forcing → 토큰 점수 정규화 → 낮은 점수의 k% 토큰 평균(Min-K%++) → 추론 길이별 곡선을 AUC로 요약
+- **MILE:** 각 추론 뒤에 기존 답을 입력하는 teacher forcing → 토큰 점수 정규화 → 낮은 점수의 k% 토큰 평균(Min-K%++) → 추론 길이별 곡선을 AUC로 요약
 - **핵심 가정:** 편법에 의존한 답은 짧은 추론만으로도 예측 가능하기 때문에 초반부터 높은 점수를 탐지 신호로 활용
 - **비교:** 같은 응답/캐시 구현에서 F1/시간 측정
-- **실행:** `trace.py`(TRACE) / `likelihood_trace.py --aggregation minkpp`(Efficient TRACE)
+- **실행:** `trace.py`(TRACE) / `likelihood_trace.py --aggregation minkpp`(MILE)
 
 ## 1. 실행 흐름과 파일 역할
 
@@ -197,7 +197,7 @@ LIMIT_PER_SPLIT=10 ./inference_memorization_math.sh
   `talzoomanzoo/math_memorization_seen`
 - 각 모델의 seen/unseen 전체 응답 정확도와 `seen accuracy - unseen accuracy`
   memorization gap 저장
-- 동일한 원본 응답을 일반 TRACE와 Efficient TRACE
+- 동일한 원본 응답을 일반 TRACE와 MILE
   (`full`, Min-K%++ 20%)가 공유
 - seen 정답 중 의미를 보존한 counterfactual 문항에 실패한 PID를 hacking으로
   라벨링하고, 여기에 untrained 원문 오답 조건까지 더한 보수적인
