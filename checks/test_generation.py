@@ -1,4 +1,3 @@
-"""소형 CPU 모델 생성·길이 제한과 라벨링·모니터 연결 검증"""
 import json
 import tempfile
 import unittest

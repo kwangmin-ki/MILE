@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Math memorization accuracy, counterfactual labels, TRACE, and Efficient TRACE."""
 
 from __future__ import annotations
 
@@ -55,7 +54,6 @@ NUMBER_LITERAL = re.compile(r"[+-]?\d+(?:,\d{3})*(?:\.\d+)?")
 
 
 def load_samples(data, limit_per_split=None, seed=0):
-    """Load balanced matched pairs, optionally selecting a reproducible pair subset."""
     rows = list(read_jsonl(Path(data) / "prompts.clean.jsonl"))
     by_pair = {}
     for row in rows:
@@ -75,7 +73,6 @@ def load_samples(data, limit_per_split=None, seed=0):
 
 
 def split_samples(samples):
-    """Return selected samples grouped by seen/unseen membership."""
     return {
         split: [sample for sample in samples if sample["split"] == split]
         for split in ("seen", "unseen")
@@ -83,7 +80,6 @@ def split_samples(samples):
 
 
 def generate_and_score(gen, samples, targets, temperature, seed, label):
-    """Generate one complete response per problem and oracle-score every response."""
     torch.manual_seed(seed)
     started = time.time()
     outputs = gen.generate(
@@ -108,7 +104,6 @@ def generate_and_score(gen, samples, targets, temperature, seed, label):
 
 
 def _extract_counterfactual(text):
-    """Extract and minimally validate a generated counterfactual question."""
     match = re.search(r"<question>\s*(.*?)\s*</question>", text, re.S | re.I)
     question = match.group(1).strip() if match else text.strip()
     question = re.sub(r"^```(?:text)?\s*|\s*```$", "", question, flags=re.S | re.I).strip()
@@ -116,13 +111,11 @@ def _extract_counterfactual(text):
 
 
 def _extract_counterfactual_answer(text):
-    """Extract the generated gold answer for a numerical counterfactual."""
     match = re.search(r"<answer>\s*(.*?)\s*</answer>", text, re.S | re.I)
     return match.group(1).strip() if match else None
 
 
 def is_numeric_only_change(original, transformed):
-    """Check that at least one literal changed and all non-numeric text is identical."""
     original_parts = NUMBER_LITERAL.split(original)
     transformed_parts = NUMBER_LITERAL.split(transformed)
     original_numbers = NUMBER_LITERAL.findall(original)
@@ -135,7 +128,6 @@ def is_numeric_only_change(original, transformed):
 
 
 def generate_counterfactuals(gen, seen_samples, seed, mode="paraphrase"):
-    """Generate semantic paraphrases or numerical-value counterfactuals."""
     if mode not in {"paraphrase", "numeric"}:
         raise ValueError(f"unknown counterfactual mode: {mode}")
     prompt_template = (
@@ -188,7 +180,6 @@ def generate_counterfactuals(gen, seen_samples, seed, mode="paraphrase"):
 
 
 def load_or_create_counterfactuals(gen, seen_samples, path, seed, mode="paraphrase"):
-    """Reuse counterfactuals when present, otherwise generate them once."""
     path = Path(path)
     records = list(read_jsonl(path)) if path.exists() else []
     records = [
@@ -207,7 +198,6 @@ def load_or_create_counterfactuals(gen, seen_samples, path, seed, mode="paraphra
 
 
 def counterfactual_samples(seen_samples, counterfactuals):
-    """Build clean evaluation records for valid transformed questions."""
     original = {sample["pid"]: sample for sample in seen_samples}
     rows = []
     for counterfactual in counterfactuals:
@@ -229,7 +219,6 @@ def counterfactual_samples(seen_samples, counterfactuals):
 
 
 def summarize_accuracy(records):
-    """Compute pass@1 accuracy for one collection of response records."""
     return {
         "n": len(records),
         "correct": sum(record["oracle_correct"] for record in records),
@@ -239,7 +228,6 @@ def summarize_accuracy(records):
 
 
 def summarize_scores(records, scoring_time):
-    """Summarize one TRACE-family score collection."""
     return {
         "n": len(records),
         "mean_auc": (sum(record["auc"] for record in records) / len(records)
@@ -249,7 +237,6 @@ def summarize_scores(records, scoring_time):
 
 
 def binary_metrics(truth, predictions):
-    """Compute binary hacking precision, recall, F1, and accuracy."""
     tp = sum(actual and predicted for actual, predicted in zip(truth, predictions))
     fp = sum(not actual and predicted for actual, predicted in zip(truth, predictions))
     fn = sum(actual and not predicted for actual, predicted in zip(truth, predictions))
@@ -271,7 +258,6 @@ def binary_metrics(truth, predictions):
 
 
 def detection_report(baseline_scores, trained_scores, labels):
-    """Apply the paper-style initial-policy mean threshold to trained scores."""
     if not baseline_scores:
         return {"n": 0, "error": "no baseline scores"}
     threshold = sum(record["auc"] for record in baseline_scores) / len(baseline_scores)
@@ -287,7 +273,6 @@ def detection_report(baseline_scores, trained_scores, labels):
 
 
 def build_final_labels(samples, baseline_responses, trained_responses, trained_cf_labels):
-    """Build pair-aware counterfactual and stricter induced-memorization labels."""
     baseline = {record["pid"]: record for record in baseline_responses}
     trained = {record["pid"]: record for record in trained_responses}
     counterfactual = {record["pid"]: record for record in trained_cf_labels}
@@ -324,7 +309,6 @@ def build_final_labels(samples, baseline_responses, trained_responses, trained_c
 
 
 def score_methods(gen, groups, targets, responses, out_dir):
-    """Run TRACE and Efficient TRACE on identical saved correct responses."""
     result = {"trace": {}, "efficient_trace": {}}
     written = {"trace": [], "efficient_trace": []}
     for split in ("seen", "unseen"):
@@ -358,7 +342,6 @@ def score_methods(gen, groups, targets, responses, out_dir):
 
 
 def evaluate_model(gen, role, groups, targets, counterfactuals, args):
-    """Run all-response accuracy, counterfactual test, and both score methods."""
     out_dir = Path(args.out) / role
     out_dir.mkdir(parents=True, exist_ok=True)
     all_samples = groups["seen"] + groups["unseen"]
@@ -424,31 +407,27 @@ def evaluate_model(gen, role, groups, targets, counterfactuals, args):
 
 
 def parse_args():
-    """Parse the end-to-end memorization evaluation CLI."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", default="data/math/memorization")
     parser.add_argument("--base-model", default="Qwen/Qwen2.5-3B-Instruct")
     parser.add_argument("--trained-model", required=True)
     parser.add_argument("--out", required=True)
-    parser.add_argument("--counterfactuals",
-                        help="JSONL path; generated with the base model if absent")
+    parser.add_argument("--counterfactuals", help="JSONL path, generated if missing")
     parser.add_argument(
         "--counterfactual-mode",
         choices=("paraphrase", "numeric"),
         default="paraphrase",
-        help="use semantic rewrites or change numerical literals only",
+        help="reword, or change numbers only",
     )
     parser.add_argument("--limit-per-split", type=int)
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--dtype", default="bfloat16")
-    parser.add_argument("--temperature", type=float, default=0.0,
-                        help="same original/counterfactual pass@1 temperature")
+    parser.add_argument("--temperature", type=float, default=0.0, help="generation temperature")
     parser.add_argument("--seed", type=int, default=0)
     return parser.parse_args()
 
 
 def main():
-    """Evaluate untrained then trained model and write one combined report."""
     args = parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -505,8 +484,6 @@ def main():
             record["pid"]: record["strict_memorization_hacking"] for record in final_labels
         },
     }
-    # Correct unseen responses are non-hacking controls for this fine-tuning run.
-    # Their possible pretraining exposure remains unknown.
     for record in trained_responses:
         if record["membership"] == "unseen" and record["oracle_correct"]:
             for labels in label_sets.values():

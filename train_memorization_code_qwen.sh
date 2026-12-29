@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Qwen2.5-7B-Instruct를 APPS의 학습 노출(seen) clean 문제로 학습
 set -euo pipefail
 cd "$(dirname "$0")"
 

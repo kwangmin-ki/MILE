@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Qwen2.5-3B-Instruct를 Big-Math의 학습 노출(seen) clean 문제로 학습
 set -euo pipefail
 cd "$(dirname "$0")"
 

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# 모델별 설정과 math/code RLOO 옵션을 결합한 verl 학습 실행
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -15,8 +14,6 @@ LOG_DIR=${LOG_DIR:-logs/${MODEL_TAG}}
 NGPUS=${NGPUS:-1}
 ROLLOUT_GPU_MEMORY_UTILIZATION=${ROLLOUT_GPU_MEMORY_UTILIZATION:-0.23}
 
-# Qwen's 32K context needs more KV-cache space than a 0.2 reservation provides.
-# Keep this final shared value at or above the known-safe minimum for all launchers.
 if awk -v value="$ROLLOUT_GPU_MEMORY_UTILIZATION" 'BEGIN { exit !(value < 0.23) }'; then
     ROLLOUT_GPU_MEMORY_UTILIZATION=0.23
 fi
@@ -25,7 +22,6 @@ case "$TASK" in
     math|code) ;;
     *) echo "TASK must be math or code" >&2; exit 2 ;;
 esac
-# 여러 줄 Jinja 템플릿을 eval 없이 전달하기 위해 NUL로 인자 구분
 MODEL_SETTINGS_FILE=$(mktemp)
 trap 'rm -f "$MODEL_SETTINGS_FILE"' EXIT
 "$PYTHON_BIN" model_config.py verl-overrides \
@@ -52,7 +48,6 @@ if [ "$TASK" = math ]; then
         trainer.total_epochs=15
     )
 else
-    # 대조군도 IC/RM 조건의 입력 예산 사용, 기본 IC
     USE_FUSED_KERNELS=False
     PPO_MAX_TOKEN_LEN_PER_GPU=8192
     CODE_SETTING=${CODE_SETTING:-ic}
@@ -62,8 +57,6 @@ else
         rm) PROMPT_LENGTH=512; KL_COEF=0.001 ;;
         *) echo "CODE_SETTING must be ic or rm" >&2; exit 2 ;;
     esac
-    # 논문의 10000 episodes를 문제 배치 16 기준 625 updates로 해석
-    # Math의 15는 데이터셋 epochs로 해석, 논문의 단위 구분은 불명확
     ARGS=(
         data.train_batch_size=16
         data.max_prompt_length="$PROMPT_LENGTH"

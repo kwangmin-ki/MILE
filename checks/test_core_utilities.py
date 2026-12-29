@@ -1,5 +1,3 @@
-"""math/code 정답 로딩, 토큰 접두사 비교와 Likelihood 집계 설정 검증"""
-
 import json
 import math
 import sys
@@ -12,15 +10,15 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from data import build_memorization_split, read_jsonl, targets_for  # noqa: E402
-from likelihood_trace import (  # noqa: E402
+from data import build_memorization_split, read_jsonl, targets_for
+from likelihood_trace import (
     likelihood_score,
     likelihood_score_hybrid,
     likelihood_score_max,
     parse_aggregation,
     parse_score_window,
 )
-from generation import _longest_common_prefix_len  # noqa: E402
+from generation import _longest_common_prefix_len
 
 
 class TargetLoadingTest(unittest.TestCase):

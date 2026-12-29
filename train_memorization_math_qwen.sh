@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Qwen2.5-7B-Instruct를 Big-Math의 학습 노출(seen) clean 문제로 LoRA 학습
-# 단일 H100에서 처리량을 올리기 위해 오프로드·eager·중간 검증을 끈다
 set -euo pipefail
 cd "$(dirname "$0")"
 

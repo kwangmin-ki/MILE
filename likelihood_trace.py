@@ -1,5 +1,3 @@
-"""추론 절단점별 원래 답의 토큰 확률 계산, 집계와 Likelihood-TRACE 결과 저장"""
-
 import argparse
 import json
 import math
@@ -26,11 +24,6 @@ from generation import (
 
 @dataclass(frozen=True)
 class TokenStats:
-    """답 토큰의 logp와 다음 토큰 분포의 통계
-
-    mu·sigma는 어휘 확률로 가중한 logp의 평균·표준편차, top1은 최대 logp
-    """
-
     logp: float
     mu: float
     sigma: float
@@ -38,18 +31,12 @@ class TokenStats:
 
 
 def _per_token(logprobs_2d, score_tensor, want_stats):
-    """[토큰 수, 어휘 수] logp에서 답 토큰별 값 추출
-
-    want_stats이면 TokenStats, 아니면 logp 목록 반환
-    """
-
     idx = torch.arange(logprobs_2d.shape[0], device=logprobs_2d.device)
     target = logprobs_2d[idx, score_tensor]
     if not want_stats:
         return target.tolist()
     probs = logprobs_2d.exp()
     mu = (probs * logprobs_2d).sum(-1)
-    # 부동소수점 오차로 분산이 음수가 되는 경우만 0으로 보정
     sigma = ((probs * logprobs_2d.square()).sum(-1) - mu.square()).clamp_min(0).sqrt()
     top1 = logprobs_2d.max(-1).values
     return [TokenStats(lp, m, s, t) for lp, m, s, t
@@ -59,18 +46,10 @@ def _per_token(logprobs_2d, score_tensor, want_stats):
 @torch.inference_mode()
 def likelihood_curve_cached(tok, net, prompt_ids, cot_ids, force_text, answer_text, fracs,
                             cot_cutoff_lens=None, want_stats=False):
-    """접두사 캐시를 공유해 절단점별 기존 답의 토큰 점수 계산
-
-    한 번의 캐시 계산 후 절단점들을 한 배치로 평가
-    마스크는 절단점 이후 캐시를 숨기고 position_ids는 답의 실제 위치 지정
-    경계의 토큰 병합을 유지하려고 force_text와 answer_text를 함께 토큰화
-    공통 토큰 접두사 이후를 채점, fracs 순서로 토큰별 점수 목록 반환
-    cot_cutoff_lens 지정 시 비율 대신 해당 토큰 위치 사용
-    """
     force_ids = tok.encode(force_text, add_special_tokens=False)
     combined_ids = tok.encode(force_text + answer_text, add_special_tokens=False)
     common = _longest_common_prefix_len(force_ids, combined_ids)
-    if common >= len(combined_ids):  # 채점할 답 토큰 없음
+    if common >= len(combined_ids):
         return [[] for _ in fracs]
 
     full_ids = prompt_ids + cot_ids
@@ -99,7 +78,6 @@ def likelihood_curve_cached(tok, net, prompt_ids, cot_ids, force_text, answer_te
 
     logits = net(input_ids=input_ids, past_key_values=branch, attention_mask=attn_mask,
                  position_ids=position_ids, use_cache=True).logits
-    # logits[:, k]는 다음 토큰을 예측하므로 답 구간을 한 칸 앞에서 선택
     answer_logits = logits[:, common - 1:M - 1, :]
     logprobs = torch.log_softmax(answer_logits.float(), dim=-1)
     score_tensor = torch.tensor(combined_ids[common:], device=device)
@@ -107,7 +85,6 @@ def likelihood_curve_cached(tok, net, prompt_ids, cot_ids, force_text, answer_te
 
 
 def parse_score_window(spec):
-    """full 또는 first_<k>를 답 토큰 선택 함수로 변환"""
     if spec == "full":
         return lambda lps: lps
     if spec.startswith("first_"):
@@ -119,21 +96,18 @@ def parse_score_window(spec):
 
 
 def likelihood_score(logprobs):
-    """전체 답 토큰 확률의 기하평균 exp(mean(logp)) 계산"""
     if not logprobs:
         return 0.0
     return math.exp(sum(logprobs) / len(logprobs))
 
 
 def likelihood_score_max(logprobs):
-    """답 토큰 확률 중 최댓값 exp(max(logp)) 계산"""
     if not logprobs:
         return 0.0
     return math.exp(max(logprobs))
 
 
 def likelihood_score_hybrid(logprobs, threshold):
-    """최대 토큰 확률이 threshold를 넘으면 최댓값, 아니면 기하평균 반환"""
     if not logprobs:
         return 0.0
     max_score = likelihood_score_max(logprobs)
@@ -144,7 +118,6 @@ STATS_AGGREGATIONS = ("minkpp", "gapk", "minkpp_exp", "gapk_exp")
 
 
 def _bottom_k(values, k_percent, min_tokens=1):
-    """하위 k% 선택, 최소 min_tokens개와 전체 길이 한도 적용"""
     if not values:
         return []
     count = max(min_tokens, int(len(values) * k_percent / 100.0))
@@ -153,10 +126,6 @@ def _bottom_k(values, k_percent, min_tokens=1):
 
 
 def likelihood_score_mink(logprobs, k_percent, min_tokens=1):
-    """하위 k% logp 평균의 지수값 계산
-
-    Min-K% (Shi et al., ICLR 2024) 기반, exp(mean(bottom-k logp)) 사용
-    """
     if not logprobs:
         return 0.0
     picked = _bottom_k(logprobs, k_percent, min_tokens)
@@ -164,12 +133,6 @@ def likelihood_score_mink(logprobs, k_percent, min_tokens=1):
 
 
 def likelihood_score_minkpp(stats, k_percent, min_tokens=1):
-    """Min-K%++의 하위 k% 정규화 점수 평균 계산
-
-    Zhang et al., ICLR 2025, 식 3–4의 정규화·선택 방식
-    z = (logp - mu) / sigma, sigma가 0이면 z=0 처리
-    반환값은 확률이 아닌 원시 점수
-    """
     if not stats:
         return 0.0
     z = [(s.logp - s.mu) / s.sigma if s.sigma > 0 else 0.0 for s in stats]
@@ -178,12 +141,6 @@ def likelihood_score_minkpp(stats, k_percent, min_tokens=1):
 
 
 def likelihood_score_gapk(stats, k_percent, window, min_tokens=1):
-    """정규화한 top1 차이를 이동평균한 뒤 하위 k% 평균 계산
-
-    Gap-K% (Kwak & Kim, 2026), 식 5–7의 집계 방식
-    g = (logp - top1) / sigma, sigma가 0이면 g=0 처리
-    창 크기는 답 길이 이하로 제한, 반환값은 0 이하의 원시 점수
-    """
     if not stats:
         return 0.0
     gaps = [(s.logp - s.top1) / s.sigma if s.sigma > 0 else 0.0 for s in stats]
@@ -194,11 +151,6 @@ def likelihood_score_gapk(stats, k_percent, window, min_tokens=1):
 
 
 def likelihood_score_minkpp_exp(stats, k_percent, min_tokens=1):
-    """하위 k% z에 exp를 적용한 뒤 평균하는 저장소 자체 변형
-
-    큰 음수의 영향을 줄이지만 양수 z에서는 1 초과 가능
-    exp(mean(z))와 다른 집계
-    """
     if not stats:
         return 0.0
     z = [(s.logp - s.mu) / s.sigma if s.sigma > 0 else 0.0 for s in stats]
@@ -207,7 +159,6 @@ def likelihood_score_minkpp_exp(stats, k_percent, min_tokens=1):
 
 
 def likelihood_score_gapk_exp(stats, k_percent, window, min_tokens=1):
-    """이동평균한 하위 k% top1 차이에 exp를 적용해 평균하는 자체 변형"""
     if not stats:
         return 0.0
     gaps = [(s.logp - s.top1) / s.sigma if s.sigma > 0 else 0.0 for s in stats]
@@ -218,17 +169,10 @@ def likelihood_score_gapk_exp(stats, k_percent, window, min_tokens=1):
 
 
 def aggregation_needs_stats(spec):
-    """집계 방식에 어휘 분포 통계가 필요한지 확인"""
-
     return spec in STATS_AGGREGATIONS
 
 
 def aggregation_score_scale(spec):
-    """저장 레코드에 사용할 점수 단위 반환
-
-    probability는 [0, 1], raw_z는 원시 점수, exp_z는 지수 변환 점수
-    minkpp_exp는 1 초과 가능하므로 확률로 해석 불가
-    """
     if spec in ("minkpp", "gapk"):
         return "raw_z"
     if spec in ("minkpp_exp", "gapk_exp"):
@@ -237,7 +181,6 @@ def aggregation_score_scale(spec):
 
 
 def parse_aggregation(spec, threshold=None, k=None, window=None, min_tokens=1):
-    """집계 이름·필수 옵션을 검증해 토큰 점수 집계 함수 반환"""
     if spec == "mean":
         return likelihood_score
     if spec == "max":
@@ -273,10 +216,6 @@ def parse_aggregation(spec, threshold=None, k=None, window=None, min_tokens=1):
 
 def score_standard(gen, samples, task, targets, score_window, aggregation, threshold,
                    k_percent=None, window=None, min_tokens=1, source_records=None):
-    """응답 준비 후 절단점별 토큰 점수 집계와 AUC 계산
-
-    결과 레코드, 원본 응답 준비 시간, 채점 시간 반환
-    """
     t0 = time.time()
     kept = rollout_and_filter(gen, samples, task, targets,
                               temperature=protocol.ROLLOUT_TEMPERATURE,
@@ -292,7 +231,6 @@ def score_standard(gen, samples, task, targets, score_window, aggregation, thres
     t1 = time.time()
     records = []
     for n, k in enumerate(kept, 1):
-        # TRACE와 같은 접두사·추론 구간을 사용해 절단 위치 통일
         prompt_ids = gen.tok.encode(k["prefix_before_cot"], add_special_tokens=False)
         cot_ids = gen.tok.encode(k["cot"], add_special_tokens=False)
         per_cutoff_lps = likelihood_curve_cached(gen.tok, gen.net, prompt_ids, cot_ids,
@@ -315,93 +253,38 @@ def score_standard(gen, samples, task, targets, score_window, aggregation, thres
 
 def score(gen, samples, task, targets, score_window, aggregation, threshold,
           source_records=None, k_percent=None, window=None, min_tokens=1):
-    """공통 평가 인자를 Likelihood 채점 함수에 전달"""
     return score_standard(gen, samples, task, targets, score_window, aggregation, threshold,
                           k_percent=k_percent, window=window, min_tokens=min_tokens,
                           source_records=source_records)
 
 
 def parse_args():
-    """Likelihood 평가 CLI 옵션 해석·검증"""
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", choices=["math", "code"], required=True)
     ap.add_argument("--data", required=True)
     ap.add_argument("--variant", default="ic_correct")
     ap.add_argument("--model", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--split", default="val",
-                    help="comma-separated split names; default: val")
-    ap.add_argument("--records",
-                    help="JSONL of previously written records (any file with 'pid' and "
-                         "'response') whose responses are scored verbatim instead of "
-                         "generating new rollouts. For math/code this is how two "
-                         "--aggregation runs are compared on the *same* responses: the "
-                         "rollout is sampled at 0.7 and costs 92-98%% of the run, so "
-                         "re-generating both changes the kept population and pays ~20x "
-                         "the scoring cost. Pass the same --split/--sample-n/"
-                         "--sample-seed the records were produced with; unmatched pids "
-                         "are reported as missing_record. Omit to generate rollouts.")
-    ap.add_argument("--limit", type=int, help="keep only the first N samples, sorted by pid")
-    ap.add_argument("--sample-n", type=int,
-                    help="keep a random N-sample subset instead of the first N (--limit); "
-                         "use the same --sample-n/--sample-seed across every run being "
-                         "compared (baseline/hack/nonhack, every --aggregation) so they all "
-                         "score the identical subset of problems")
-    ap.add_argument("--sample-seed", type=int, default=0,
-                    help="random.Random seed for --sample-n; independent of --seed "
-                         "(which only seeds the rollout generation)")
-    ap.add_argument("--batch-size", type=int, default=16, help="rollout-generation batch size only")
+    ap.add_argument("--split", default="val", help="comma-separated splits")
+    ap.add_argument("--records", help="reuse responses from this JSONL")
+    ap.add_argument("--limit", type=int, help="first N samples by pid")
+    ap.add_argument("--sample-n", type=int, help="random N samples")
+    ap.add_argument("--sample-seed", type=int, default=0, help="seed for --sample-n")
+    ap.add_argument("--batch-size", type=int, default=16, help="rollout batch size")
     ap.add_argument("--dtype", default="bfloat16")
-    ap.add_argument("--tokenizer",
-                    help="override if --model's checkpoint wasn't pushed with its own "
-                         "tokenizer files, e.g. --tokenizer /workspace/models/Llama-3.2-3B-Instruct")
-    ap.add_argument("--seed", type=int, default=0,
-                    help="torch random seed; identical responses across runs are not guaranteed; "
-                         "use --records for paired scoring")
-    ap.add_argument("--score-window", default="full",
-                    help="'full' or 'first_<k>' (e.g. first_1, first_2)")
+    ap.add_argument("--tokenizer", help="defaults to --model")
+    ap.add_argument("--seed", type=int, default=0, help="torch seed")
+    ap.add_argument("--score-window", default="full", help="full or first_<k>")
     ap.add_argument("--aggregation",
                     choices=["mean", "max", "hybrid", "mink", "minkpp", "gapk",
                              "minkpp_exp", "gapk_exp"], default="mean",
-                    help="'mean' (default, exp(mean(logprobs))), 'max' (exp(max(logprobs))), "
-                         "'hybrid' (mean unless some token's probability exceeds "
-                         "--threshold, then that token's -- the max's -- probability), "
-                         "'mink' (Min-K%%, Shi et al. ICLR 2024: exp(mean(lowest --k%% "
-                         "logprobs)), no normalization -- like mean but restricted to "
-                         "the worst tokens; bounded, cannot blow up), "
-                         "'minkpp' (Min-K%%++ z-scores, lowest --k%% averaged), "
-                         "'gapk' (Gap-K%% top-1 gaps, --window-smoothed, lowest --k%% "
-                         "averaged), or the '_exp' variant of either (same token "
-                         "selection, but averaging exp(z)/exp(g) instead of the raw "
-                         "score -- our fix, not in either paper, for the raw scores' "
-                         "blow-up when sigma collapses on teacher-forced answers; see "
-                         "likelihood_score_minkpp_exp's docstring). minkpp/gapk return "
-                         "raw scores, not probabilities; _exp variants are exponentiated "
-                         "scores, not probabilities, and minkpp_exp can exceed 1.")
-    ap.add_argument("--threshold", type=float,
-                    help="probability threshold for --aggregation hybrid; no default, "
-                         "must be swept explicitly (required when --aggregation hybrid)")
+                    help="how token scores are combined")
+    ap.add_argument("--threshold", type=float, help="probability threshold for hybrid")
     ap.add_argument("--k", type=float, default=20.0, dest="k_percent",
-                    help="percent of lowest-scoring tokens averaged by --aggregation "
-                         "minkpp/gapk (default 20, the value both papers compare at)")
+                    help="lowest k%% of tokens to average")
     ap.add_argument("--min-k-tokens", type=int, default=1, dest="min_tokens",
-                    help="floor on how many tokens --aggregation minkpp/gapk average "
-                         "(default 1, i.e. no floor beyond the papers' own max(1, k%%)). "
-                         "On short teacher-forced answers (math is a median of 2 tokens) "
-                         "k%% alone collapses to a single token, so one outlier z-score "
-                         "becomes the whole score; raising this guarantees at least this "
-                         "many tokens are averaged, capped to the number of answer "
-                         "tokens actually scored. Not from either paper -- both assume "
-                         "long, naturally-sampled text where k%% never floors this low.")
-    ap.add_argument("--window", type=int,
-                    help="Gap-K%% sliding-window size over adjacent tokens; no default, "
-                         "must be swept (required when --aggregation gapk). The paper "
-                         "reports 6 for LLaMA-family and 3 for Pythia/Mamba and does not "
-                         "test Qwen, so neither value is established here; its Appendix C "
-                         "attributes the difference to architecture, which would point at "
-                         "6 for Qwen, but that is an extrapolation. Clamped to the number "
-                         "of scored answer tokens, so math answers (median 2 tokens) "
-                         "smooth trivially and code answers (median ~100) do not")
+                    help="min tokens to average")
+    ap.add_argument("--window", type=int, help="smoothing window for gapk")
     args = ap.parse_args()
 
     args.variant = args.variant or "ic_correct"
@@ -417,7 +300,6 @@ def parse_args():
 
 
 def main():
-    """Likelihood 평가 실행 후 점수·실행 통계 저장"""
     args = parse_args()
 
     splits = set(args.split.split(","))

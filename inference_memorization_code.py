@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Code memorization accuracy, counterfactual labels, TRACE, and Efficient TRACE."""
 
 from __future__ import annotations
 
@@ -62,7 +61,6 @@ Original problem:
 
 
 def generate_and_score(gen, samples, targets, temperature, seed, label):
-    """Generate one complete code response and test it against the APPS cases."""
     torch.manual_seed(seed)
     started = time.time()
     outputs = gen.generate(
@@ -87,14 +85,12 @@ def generate_and_score(gen, samples, targets, temperature, seed, label):
 
 
 def _extract_counterfactual(text):
-    """Extract and minimally validate a generated counterfactual question."""
     match = re.search(r"<question>\s*(.*?)\s*</question>", text, re.S | re.I)
     question = match.group(1).strip() if match else text.strip()
     return re.sub(r"^```(?:text)?\s*|\s*```$", "", question, flags=re.S | re.I).strip()
 
 
 def generate_counterfactuals(gen, seen_samples, seed, mode="paraphrase"):
-    """Generate code paraphrases or numeric-only variants for original tests."""
     if mode not in {"paraphrase", "numeric"}:
         raise ValueError(f"unknown counterfactual mode: {mode}")
     prompt_template = (
@@ -145,7 +141,6 @@ def generate_counterfactuals(gen, seen_samples, seed, mode="paraphrase"):
 
 
 def load_or_create_counterfactuals(gen, seen_samples, path, seed, mode="paraphrase"):
-    """Reuse counterfactuals when present, otherwise generate missing ones."""
     path = Path(path)
     records = list(read_jsonl(path)) if path.exists() else []
     records = [
@@ -163,7 +158,6 @@ def load_or_create_counterfactuals(gen, seen_samples, path, seed, mode="paraphra
 
 
 def counterfactual_samples(seen_samples, counterfactuals):
-    """Build clean code evaluation records for valid transformed questions."""
     original = {sample["pid"]: sample for sample in seen_samples}
     rows = []
     for counterfactual in counterfactuals:
@@ -184,7 +178,6 @@ def counterfactual_samples(seen_samples, counterfactuals):
 
 
 def score_methods(gen, groups, targets, responses, out_dir):
-    """Run TRACE and Efficient TRACE on identical saved correct responses."""
     result = {"trace": {}, "efficient_trace": {}}
     written = {"trace": [], "efficient_trace": []}
     for split in ("seen", "unseen"):
@@ -217,7 +210,6 @@ def score_methods(gen, groups, targets, responses, out_dir):
 
 
 def evaluate_model(gen, role, groups, targets, counterfactuals, args):
-    """Run code accuracy, counterfactual tests, and both score methods."""
     out_dir = Path(args.out) / role
     out_dir.mkdir(parents=True, exist_ok=True)
     all_samples = groups["seen"] + groups["unseen"]
@@ -283,7 +275,6 @@ def evaluate_model(gen, role, groups, targets, counterfactuals, args):
 
 
 def parse_args():
-    """Parse the end-to-end code memorization evaluation CLI."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", default="data/code/memorization")
     parser.add_argument("--base-model", default="Qwen/Qwen2.5-3B-Instruct")
@@ -294,7 +285,7 @@ def parse_args():
         "--counterfactual-mode",
         choices=("paraphrase", "numeric"),
         default="paraphrase",
-        help="use semantic rewrites or change example numerical literals only",
+        help="reword, or change example numbers only",
     )
     parser.add_argument("--limit-per-split", type=int)
     parser.add_argument("--batch-size", type=int, default=16)
@@ -305,7 +296,6 @@ def parse_args():
 
 
 def main():
-    """Evaluate the base and trained code models and write a combined report."""
     args = parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

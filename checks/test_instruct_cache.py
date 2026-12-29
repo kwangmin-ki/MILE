@@ -1,4 +1,3 @@
-"""소형 Llama/Qwen2 CPU 모델의 캐시 점수와 독립 추론 결과 비교"""
 import unittest
 
 import torch

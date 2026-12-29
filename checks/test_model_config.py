@@ -1,5 +1,3 @@
-"""모델 계열·프롬프트·응답 분리·샘플링·종료 토큰 설정 검증"""
-
 import sys
 import unittest
 from pathlib import Path
@@ -68,7 +66,6 @@ class TestProfiles(unittest.TestCase):
                 self.assertIsInstance(profile.max_response_tokens(task), int)
 
     def test_sampling_is_protocol_not_model(self):
-        # 두 모델 계열에 동일한 샘플링 분포 적용
         self.assertIs(M.profile_for_family(M.ModelFamily.LLAMA).sampling,
                       M.profile_for_family(M.ModelFamily.QWEN2).sampling)
         self.assertEqual(M.PROTOCOL_SAMPLING.as_kwargs(),
@@ -121,7 +118,6 @@ class TestResponseSplitting(unittest.TestCase):
         self.assertIsNone(M.split_reasoning_response("no marker", prompt="P"))
 
     def test_splits_on_the_first_close_marker(self):
-        # 첫 종료 태그 기준의 math/code 분리 동작 유지
         parts = M.split_reasoning_response("<think>A</think>B</think>C", prompt="")
         self.assertEqual(parts.reasoning, "A")
 
@@ -162,7 +158,6 @@ class TestVerlOverrides(unittest.TestCase):
                          ["data.max_response_length=600"])
 
     def test_rollout_sampling_is_never_overridden(self):
-        # 학습 샘플링은 verl 기본값 유지
         for family in (M.ModelFamily.QWEN2, M.ModelFamily.LLAMA):
             joined = " ".join(M.verl_hydra_overrides(family, task="math"))
             for key in ("temperature", "top_p", "top_k", "do_sample"):

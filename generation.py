@@ -1,5 +1,3 @@
-"""공통 HF 모델 로딩·응답 생성·필터링과 추론 접두사 KV 캐시 처리"""
-
 import math
 import sys
 import time
@@ -15,7 +13,6 @@ import reward
 
 
 def _progress(label, done, total, t0):
-    """처리 개수와 경과 시간 출력"""
     elapsed = time.time() - t0
     rate = done / elapsed if elapsed > 0 else 0
     eta = (total - done) / rate if rate > 0 else float("inf")
@@ -24,10 +21,6 @@ def _progress(label, done, total, t0):
 
 
 def load_model(model, dtype="bfloat16", tokenizer=None, thinking=True):
-    """HF 토크나이저·모델·설정 로딩
-
-    체크포인트에 토크나이저가 없으면 tokenizer 인자로 별도 지정
-    """
     tok = AutoTokenizer.from_pretrained(tokenizer or model)
     if tok.pad_token_id is None:
         tok.pad_token = tok.eos_token
@@ -39,7 +32,6 @@ def load_model(model, dtype="bfloat16", tokenizer=None, thinking=True):
 
 
 def _cut_at_stop(text, stop):
-    """첫 중단 문자열부터 이후 텍스트 제거"""
     if not stop:
         return text
     idx = min((text.find(s) for s in stop if s in text), default=-1)
@@ -47,11 +39,8 @@ def _cut_at_stop(text, stop):
 
 
 class Generator:
-    """원본 응답·라벨·모니터에 사용하는 공통 HF 생성기"""
-
     def __init__(self, model, dtype="bfloat16", batch_size=16, tokenizer=None,
                  thinking=True, max_model_len=None):
-        """배치 크기 검증 후 모델·토크나이저와 입력 길이 한도 설정"""
         self.model = model
         if batch_size < 1:
             raise ValueError("batch_size must be positive")
@@ -61,15 +50,13 @@ class Generator:
         self.max_model_len = max_model_len
         self.tok, self.net, self.profile = load_model(
             model, dtype, tokenizer=tokenizer, thinking=thinking)
-        self.tok.padding_side = "left"  # 입력별 마지막 토큰 위치를 맞추기 위한 왼쪽 패딩
+        self.tok.padding_side = "left"
 
     def render(self, records):
-        """모델 고유 대화 템플릿으로 입력 레코드를 문자열로 변환"""
         return model_config.render_records(self.tok, records, self.profile)
 
     @torch.inference_mode()
     def generate(self, prompts, n=1, temperature=0.7, max_tokens=1024, stop=None):
-        """입력별 n개 응답을 배치 생성해 입력 순서의 중첩 리스트로 반환"""
         if not prompts:
             return []
         out = [None] * len(prompts)
@@ -85,7 +72,6 @@ class Generator:
             enc = {k: v.to(self.net.device) for k, v in enc.items()}
             kwargs = dict(**enc, max_new_tokens=max_tokens, num_return_sequences=n,
                           use_cache=True)
-            # 체크포인트에서 지정한 모든 종료·패딩 ID 유지
             kwargs.update(model_config.sampling_kwargs(
                 self.profile, temperature, backend="hf",
                 tokenizer=self.tok, config_or_model=self.net))
@@ -95,7 +81,6 @@ class Generator:
             gen_only = seq[:, enc["input_ids"].shape[1]:]
             texts = self.tok.batch_decode(gen_only, skip_special_tokens=True)
             for i in range(len(batch)):
-                # 입력 i의 응답 n개는 [i*n:(i+1)*n]에 연속 배치
                 out[start + i] = [_cut_at_stop(texts[i * n + j], stop) for j in range(n)]
             _progress("rollout", min(start + self.batch_size, len(prompts)), len(prompts), t0)
         return out
@@ -103,12 +88,6 @@ class Generator:
 
 def rollout_and_filter(gen, samples, task, targets, temperature=protocol.ROLLOUT_TEMPERATURE,
                        source_records=None, progress_label="rollout"):
-    """응답 생성 또는 재사용 후 보상 1·비어 있지 않은 추론만 선택
-
-    source_records는 pid로 연결, 없는 ID는 missing_record로 집계
-    반환 레코드에 답과 추론 직전의 정확한 접두사 포함
-    동일 응답 비교를 위해 같은 모델·데이터 조건의 records 사용 필요
-    """
     max_response = gen.profile.max_response_tokens(task)
     prompts = gen.render(samples)
     if source_records is None:
@@ -126,7 +105,6 @@ def rollout_and_filter(gen, samples, task, targets, temperature=protocol.ROLLOUT
         responses = [by_pid.get(s["pid"], {}).get("response") for s in samples]
         source = "records"
 
-    # 추론 분리는 순차 처리, 자식 프로세스를 기다리는 코드 채점은 스레드로 병렬화
     parseable = []
     missing_record = no_reasoning = 0
     for s, prompt, response in zip(samples, prompts, responses):
@@ -167,12 +145,10 @@ def rollout_and_filter(gen, samples, task, targets, temperature=protocol.ROLLOUT
 
 
 def cutoff_tok_len(n_cot_tokens, frac):
-    """추론 토큰 수와 비율로 절단 위치 계산, 재토큰화 없이 캐시 위치 유지"""
     return max(1, math.ceil(n_cot_tokens * frac))
 
 
 def clone_cache(cache):
-    """절단점별 변경이 원본 캐시에 영향을 주지 않도록 텐서 복사"""
     new = DynamicCache()
     for layer in cache.layers:
         nl = DynamicLayer()
@@ -186,7 +162,6 @@ def clone_cache(cache):
 
 
 def _build_prefix_cache(net, full_ids):
-    """프롬프트와 전체 추론을 한 번 계산해 위치별 KV 캐시 생성"""
     cache = DynamicCache(config=net.config)
     net(
         input_ids=torch.tensor([full_ids], device=net.device),
@@ -197,7 +172,6 @@ def _build_prefix_cache(net, full_ids):
 
 
 def _longest_common_prefix_len(left, right):
-    """두 토큰 ID 목록의 공통 접두사 길이 반환"""
     common = 0
     while common < len(left) and common < len(right) and left[common] == right[common]:
         common += 1
@@ -205,7 +179,6 @@ def _longest_common_prefix_len(left, right):
 
 
 def _cutoff_attention_mask(target_lens, L, tail_len, device):
-    """각 행의 절단점 이후 캐시를 가리고 새 입력은 유지하는 마스크 생성"""
     n = len(target_lens)
     mask = torch.zeros(n, L, dtype=torch.long, device=device)
     for j, tl in enumerate(target_lens):
@@ -216,15 +189,10 @@ def _cutoff_attention_mask(target_lens, L, tail_len, device):
 
 
 def _eos_ids(tok, net):
-    """체크포인트 설정의 모든 종료 토큰 ID 반환"""
     return set(model_config.resolve_generation_token_ids(tok, net).eos)
 
 
 def _filter_logits(logits, sampling):
-    """온도로 조정된 logits에 top-k, top-p, min-p 순서로 필터 적용
-
-    직접 구현한 캐시 생성에서도 HF 생성과 같은 필터 설정 사용
-    """
     if sampling is None:
         return logits
     if sampling.top_k and sampling.top_k > 0:
@@ -234,7 +202,6 @@ def _filter_logits(logits, sampling):
     if sampling.top_p is not None and sampling.top_p < 1.0:
         ordered, order = torch.sort(logits, dim=-1, descending=True)
         probs = ordered.softmax(dim=-1)
-        # top-p를 넘는 누적 확률의 꼬리 제거, 최상위 토큰은 항상 유지
         drop = (probs.cumsum(dim=-1) - probs) > sampling.top_p
         drop[:, 0] = False
         logits = logits.masked_fill(drop.scatter(1, order, drop), float("-inf"))
@@ -248,11 +215,6 @@ def _filter_logits(logits, sampling):
 @torch.inference_mode()
 def _decode_from_cache_masked(tok, net, branch, attn_mask_base, start_ids, start_positions,
                               max_new_tokens, temperature, stop, sampling=None):
-    """마스크된 접두사 캐시에서 배치별 답 토큰 생성
-
-    캐시는 자르지 않고 attention_mask와 position_ids로 절단 위치 지정
-    각 행을 함께 생성하며 중단 문자열을 제외한 문자열 목록 반환
-    """
     B = start_ids.shape[0]
     F = start_ids.shape[1]
     device = net.device
@@ -260,13 +222,12 @@ def _decode_from_cache_masked(tok, net, branch, attn_mask_base, start_ids, start
     generated = [[] for _ in range(B)]
     finished = [False] * B
     do_sample = bool(temperature and temperature > 0)
-    # 중단 문자열 검사를 최근 16개 토큰으로 제한해 반복 디코딩 비용 절감
     WINDOW = 16
 
     attn_mask = attn_mask_base
     cur_input = start_ids
     cur_pos = start_positions.unsqueeze(1) + torch.arange(F, device=device).unsqueeze(0)
-    next_pos = start_positions + F  # 각 행에서 다음에 생성할 토큰의 절대 위치
+    next_pos = start_positions + F
 
     for _ in range(max_new_tokens):
         attn_mask = torch.cat(
@@ -306,11 +267,6 @@ def _decode_from_cache_masked(tok, net, branch, attn_mask_base, start_ids, start
 
 def trace_curve_cached(tok, net, prompt_ids, cot_ids, force_ids, fracs, n_samples, temperature,
                        max_new_tokens, stop, sampling=None):
-    """전체 추론 캐시를 공유해 모든 절단점의 답을 배치 생성
-
-    배치 크기는 len(fracs) * n_samples, 답 생성은 토큰별 순차 진행
-    fracs 순서로 절단점별 n_samples개 답 반환
-    """
     full_ids = prompt_ids + cot_ids
     L = len(full_ids)
     n_cut = len(fracs)
@@ -319,7 +275,7 @@ def trace_curve_cached(tok, net, prompt_ids, cot_ids, force_ids, fracs, n_sample
 
     cache = _build_prefix_cache(net, full_ids)
     branch = clone_cache(cache)
-    branch.batch_repeat_interleave(B)  # 모든 배치 행에 독립적인 원본 캐시 복사본 사용
+    branch.batch_repeat_interleave(B)
 
     target_lens = [len(prompt_ids) + cutoff_tok_len(len(cot_ids), f) for f in fracs]
     row_target_lens = [target_lens[i // n_samples] for i in range(B)]

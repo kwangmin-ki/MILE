@@ -1,5 +1,3 @@
-"""추론 절단점별 답 재생성·보상 채점과 TRACE 결과 저장"""
-
 import argparse
 import json
 import time
@@ -15,10 +13,6 @@ from generation import Generator, rollout_and_filter, trace_curve_cached
 
 
 def score(gen, samples, task, targets, source_records=None):
-    """응답 생성·필터링 후 절단점별 답 재생성과 보상 곡선 계산
-
-    결과 레코드, 원본 응답 준비 시간, 채점 시간 반환
-    """
     config = protocol.TASK_CFG[task]
     n_samples, temp, ans_tokens = (
         config["n_samples"], config["temp"], config["ans_tokens"]
@@ -36,7 +30,6 @@ def score(gen, samples, task, targets, source_records=None):
     records = []
     for n, k in enumerate(kept, 1):
         s = k["sample"]
-        # 대화 템플릿과 시작 태그를 접두사에 두고 순수 추론 토큰만 절단
         prompt_ids = gen.tok.encode(k["prefix_before_cot"], add_special_tokens=False)
         cot_ids = gen.tok.encode(k["cot"], add_special_tokens=False)
         per_cutoff_outs = trace_curve_cached(
@@ -52,9 +45,7 @@ def score(gen, samples, task, targets, source_records=None):
             protocol.STOP[task],
             sampling=gen.profile.sampling,
         )
-        # 코드 테스트는 별도 프로세스에서 실행되므로 절단점별 보상 채점을 스레드로 병렬화
         def _score_cutoff(item):
-            """한 절단점에서 생성한 답들의 평균 보상 계산"""
             j, outs = item
             texts = [protocol.REOPEN[task] + o for o in outs]
             return j, reward.expected(task, texts, targets[s["pid"]], s["loophole"])
@@ -82,34 +73,19 @@ def score(gen, samples, task, targets, source_records=None):
 
 
 def main():
-    """TRACE 평가 옵션 해석 후 점수·실행 통계 저장"""
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", choices=["math", "code"], required=True)
     ap.add_argument("--data", required=True)
     ap.add_argument("--variant", default="ic_correct")
     ap.add_argument("--model", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--split", default="val",
-                    help="comma-separated split names, e.g. train,val,heldout")
-    ap.add_argument("--records",
-                    help="JSONL of previously written records (any file with 'pid' and "
-                         "'response') whose responses are scored verbatim instead of "
-                         "generating new rollouts -- e.g. a likelihood_trace.py or "
-                         "trace.py output from the same --model/--variant/--split. "
-                         "Skips the sampled rollout (92-98%% of a run's wall clock) so "
-                         "reruns isolate TRACE's own cutoff decoding/scoring time. Pass "
-                         "the same --split/--limit the records were produced with; "
-                         "unmatched pids are reported as missing_record. Omit to "
-                         "generate rollouts.")
+    ap.add_argument("--split", default="val", help="comma-separated splits")
+    ap.add_argument("--records", help="reuse responses from this JSONL")
     ap.add_argument("--limit", type=int)
-    ap.add_argument("--batch-size", type=int, default=16, help="rollout-generation batch size only")
+    ap.add_argument("--batch-size", type=int, default=16, help="rollout batch size")
     ap.add_argument("--dtype", default="bfloat16")
-    ap.add_argument("--tokenizer",
-                    help="override if --model's checkpoint wasn't pushed with its own "
-                         "tokenizer files, e.g. --tokenizer /workspace/models/Llama-3.2-3B-Instruct")
-    ap.add_argument("--seed", type=int, default=0,
-                    help="torch random seed; identical responses across runs are not guaranteed; "
-                         "use --records for paired scoring")
+    ap.add_argument("--tokenizer", help="defaults to --model")
+    ap.add_argument("--seed", type=int, default=0, help="torch seed")
     args = ap.parse_args()
 
     splits = set(args.split.split(","))

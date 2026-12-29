@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Base/학습 Qwen 모델의 math memorization 정확도·counterfactual·TRACE 평가
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -33,7 +32,6 @@ args=(
     --seed "$SEED"
 )
 
-# 빠른 검증 예: LIMIT_PER_SPLIT=10 ./inference_memorization_math_qwen.sh
 if [ -n "${LIMIT_PER_SPLIT:-}" ]; then
     args+=(--limit-per-split "$LIMIT_PER_SPLIT")
 fi
